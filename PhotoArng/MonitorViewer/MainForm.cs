@@ -82,7 +82,7 @@ public partial class MainForm : Form
 
                     try
                     {
-                        result = engine.ClassifyAuto(file, out trimmedPixels);
+                        result = engine.ClassifySmart(file, out trimmedPixels);
 
                         // Save trimmed 224x224 image
                         if (trimmedPixels != null)

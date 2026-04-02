@@ -128,15 +128,15 @@ public class ClassificationEngine : IDisposable
     }
 
     /// <summary>
-    /// トリミング方式・スケールを自動選択して分類する
+    /// SmartCrop: 短辺全体を使ったベースライン → 必要なら寄り判定
     /// </summary>
-    public ClassificationResult ClassifyAuto(string imagePath)
-        => ClassifyAuto(imagePath, out _);
+    public ClassificationResult ClassifySmart(string imagePath)
+        => ClassifySmart(imagePath, out _);
 
     /// <summary>
-    /// トリミング方式・スケールを自動選択して分類する（トリミング画像も返す）
+    /// SmartCrop: 短辺全体を使ったベースライン → 必要なら寄り判定（トリミング画像も返す）
     /// </summary>
-    public ClassificationResult ClassifyAuto(string imagePath, out float[]? trimmedPixels)
+    public ClassificationResult ClassifySmart(string imagePath, out float[]? trimmedPixels)
     {
         var profiler = new PerformanceProfiler();
         var fileName = Path.GetFileName(imagePath);
@@ -145,14 +145,18 @@ public class ClassificationEngine : IDisposable
 
         profiler.Start("色目");
         profiler.Start("暗明");
-        profiler.Start("ONNX");
 
-        var trimmingResult = _trimmingEngine.AutoSelect(
+        var trimmingResult = _trimmingEngine.SmartCrop(
             image,
-            pixels => _onnxAxis.Run(pixels),
+            pixels =>
+            {
+                profiler.Start("ONNX");
+                var r = _onnxAxis.Run(pixels);
+                profiler.Stop("ONNX");
+                return r;
+            },
             classIndex => _categoryMap.TryGetValue(classIndex, out var cat) ? cat : "その他");
 
-        profiler.Stop("ONNX");
         profiler.Stop("暗明");
         profiler.Stop("色目");
 

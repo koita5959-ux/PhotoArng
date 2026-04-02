@@ -7,7 +7,7 @@ namespace CoreEngine.Trimming;
 
 public class TrimmingResult
 {
-    public string Method { get; set; } = "D-auto";
+    public string Method { get; set; } = "";
     public int ScalePercent { get; set; }
     public float[] Pixels { get; set; } = Array.Empty<float>();
     public int OnnxClassIndex { get; set; }
@@ -25,6 +25,118 @@ public class TrimmingEngine
 
     private readonly ColorAnalyzer _colorAnalyzer = new();
     private readonly BrightnessAnalyzer _brightnessAnalyzer = new();
+
+    /// <summary>
+    /// SmartCrop: 短辺全体を使ったベースラインクロップ → 信頼度が低ければフォーカス点に寄る
+    /// </summary>
+    public TrimmingResult SmartCrop(
+        Image<Rgba32> image,
+        Func<float[], OnnxResult> runOnnx,
+        Func<int, string> resolveCategory)
+    {
+        int shortSide = Math.Min(image.Width, image.Height);
+        int longSide = Math.Max(image.Width, image.Height);
+        bool isLandscape = image.Width >= image.Height;
+
+        // Step 1: フォーカス点の取得
+        var colorResult = _colorAnalyzer.Analyze(image);
+        var brightnessResult = _brightnessAnalyzer.Analyze(image);
+        var cp = colorResult.FocusPoint;
+        var bp = brightnessResult.FocusPoint;
+
+        // Step 2: ベースラインクロップ（短辺基準の正方形）
+        float[] baselinePixels;
+
+        if (image.Width == image.Height)
+        {
+            // 正方形: クロップ不要、リサイズのみ
+            baselinePixels = ResizeFullImage(image);
+        }
+        else
+        {
+            // 長辺方向のフォーカス座標の平均
+            int focusCoord = isLandscape
+                ? (cp.X + bp.X) / 2
+                : (cp.Y + bp.Y) / 2;
+
+            int minCenter = shortSide / 2;
+            int maxCenter = longSide - shortSide / 2;
+            int center = Math.Clamp(focusCoord, minCenter, maxCenter);
+
+            // 中心座標をCropAndNormalize用に設定
+            int cx = isLandscape ? center : image.Width / 2;
+            int cy = isLandscape ? image.Height / 2 : center;
+
+            baselinePixels = CropAndNormalize(image, cx, cy, shortSide);
+        }
+
+        var baselineOnnx = runOnnx(baselinePixels);
+        var baselineCategory = resolveCategory(baselineOnnx.TopClassIndex);
+
+        // Step 3: 信頼度による寄り判定
+        if (baselineOnnx.TopScore >= 0.5f)
+        {
+            return new TrimmingResult
+            {
+                Method = "S-base",
+                ScalePercent = 100,
+                Pixels = baselinePixels,
+                OnnxClassIndex = baselineOnnx.TopClassIndex,
+                OnnxScore = baselineOnnx.TopScore,
+                Category = baselineCategory,
+                BaselineClassIndex = baselineOnnx.TopClassIndex,
+                BaselineScore = baselineOnnx.TopScore,
+                BaselineCategory = baselineCategory,
+                SelectionReason = "confidence_sufficient"
+            };
+        }
+
+        // Step 4: 寄りクロップ
+        int zoomSize = Math.Max(TargetSize, (int)(shortSide * 0.5));
+        zoomSize = Math.Min(zoomSize, Math.Min(image.Width, image.Height));
+
+        int zoomCx = (cp.X + bp.X) / 2;
+        int zoomCy = (cp.Y + bp.Y) / 2;
+
+        var zoomPixels = CropAndNormalize(image, zoomCx, zoomCy, zoomSize);
+        var zoomOnnx = runOnnx(zoomPixels);
+        var zoomCategory = resolveCategory(zoomOnnx.TopClassIndex);
+
+        int zoomScalePercent = (int)Math.Round(100.0 * zoomSize / shortSide);
+
+        if (zoomOnnx.TopScore > baselineOnnx.TopScore)
+        {
+            return new TrimmingResult
+            {
+                Method = "S-zoom",
+                ScalePercent = zoomScalePercent,
+                Pixels = zoomPixels,
+                OnnxClassIndex = zoomOnnx.TopClassIndex,
+                OnnxScore = zoomOnnx.TopScore,
+                Category = zoomCategory,
+                BaselineClassIndex = baselineOnnx.TopClassIndex,
+                BaselineScore = baselineOnnx.TopScore,
+                BaselineCategory = baselineCategory,
+                SelectionReason = "zoom_improved"
+            };
+        }
+
+        return new TrimmingResult
+        {
+            Method = "S-base",
+            ScalePercent = 100,
+            Pixels = baselinePixels,
+            OnnxClassIndex = baselineOnnx.TopClassIndex,
+            OnnxScore = baselineOnnx.TopScore,
+            Category = baselineCategory,
+            BaselineClassIndex = baselineOnnx.TopClassIndex,
+            BaselineScore = baselineOnnx.TopScore,
+            BaselineCategory = baselineCategory,
+            SelectionReason = "zoom_not_better"
+        };
+    }
+
+    // --- 以下は BatchExecutor 互換用に維持 ---
 
     /// <summary>
     /// Trim and resize image to 224x224 RGB float array (NCHW, ImageNet normalized).
@@ -66,24 +178,20 @@ public class TrimmingEngine
         var cp = colorResult.FocusPoint;
         var bp = brightnessResult.FocusPoint;
 
-        // Check overlap: if the two focus points are close, merge into one candidate
         double dist = Math.Sqrt(Math.Pow(cp.X - bp.X, 2) + Math.Pow(cp.Y - bp.Y, 2));
         double overlapThreshold = cropSize * 0.5;
 
         if (dist < overlapThreshold)
         {
-            // Merged: average point
             int mx = (cp.X + bp.X) / 2;
             int my = (cp.Y + bp.Y) / 2;
             candidates.Add((CropAndNormalize(image, mx, my, cropSize), mx, my));
         }
         else
         {
-            // Separate candidates
             candidates.Add((CropAndNormalize(image, cp.X, cp.Y, cropSize), cp.X, cp.Y));
             candidates.Add((CropAndNormalize(image, bp.X, bp.Y, cropSize), bp.X, bp.Y));
 
-            // Third candidate: center of the two
             int mx = (cp.X + bp.X) / 2;
             int my = (cp.Y + bp.Y) / 2;
             candidates.Add((CropAndNormalize(image, mx, my, cropSize), mx, my));
@@ -105,106 +213,7 @@ public class TrimmingEngine
         => _brightnessAnalyzer.Analyze(image).FocusPoint;
 
     /// <summary>
-    /// 元画像全体のベースライン判定 + 段階的スケールで最適なトリミングを自動選択する
-    /// </summary>
-    public TrimmingResult AutoSelect(
-        Image<Rgba32> image,
-        Func<float[], OnnxResult> runOnnx,
-        Func<int, string> resolveCategory)
-    {
-        // 1. ベースライン判定: 元画像全体を224×224にリサイズ
-        var baselinePixels = ResizeFullImage(image);
-        var baselineOnnx = runOnnx(baselinePixels);
-        var baselineCategory = resolveCategory(baselineOnnx.TopClassIndex);
-
-        // 2. 方式D × スケール[100, 75, 50, 25]
-        var scales = new[] { 100, 75, 50, 25 };
-        var candidates = new List<(float[] Pixels, OnnxResult Onnx, string Category, int Scale)>();
-
-        foreach (var scale in scales)
-        {
-            var dCandidates = ProcessMethodD(image, scale, out _, out _);
-
-            OnnxResult? best = null;
-            float[]? bestPixels = null;
-            foreach (var (pixels, _, _) in dCandidates)
-            {
-                var result = runOnnx(pixels);
-                if (best == null || result.TopScore > best.TopScore)
-                {
-                    best = result;
-                    bestPixels = pixels;
-                }
-            }
-            candidates.Add((bestPixels!, best!, resolveCategory(best!.TopClassIndex), scale));
-        }
-
-        // 3. 最適解の選定
-        // 基準1: ベースラインとカテゴリ一致 かつ 信頼度がベースライン以上
-        var matchAbove = candidates
-            .Where(c => c.Category == baselineCategory && c.Onnx.TopScore >= baselineOnnx.TopScore)
-            .OrderByDescending(c => c.Onnx.TopScore)
-            .FirstOrDefault();
-
-        if (matchAbove.Pixels != null)
-        {
-            return BuildResult(matchAbove, baselineOnnx, baselineCategory, "baseline_match");
-        }
-
-        // 基準2: ベースラインとカテゴリ一致
-        var matchAny = candidates
-            .Where(c => c.Category == baselineCategory)
-            .OrderByDescending(c => c.Onnx.TopScore)
-            .FirstOrDefault();
-
-        if (matchAny.Pixels != null)
-        {
-            return BuildResult(matchAny, baselineOnnx, baselineCategory, "baseline_match");
-        }
-
-        // 基準3: 一致なし → 全5結果のうち最高信頼度。ベースライン0.5以上ならベースライン優先
-        if (baselineOnnx.TopScore >= 0.5f)
-        {
-            return new TrimmingResult
-            {
-                Method = "D-auto",
-                ScalePercent = 0, // baseline = full image
-                Pixels = baselinePixels,
-                OnnxClassIndex = baselineOnnx.TopClassIndex,
-                OnnxScore = baselineOnnx.TopScore,
-                Category = baselineCategory,
-                BaselineClassIndex = baselineOnnx.TopClassIndex,
-                BaselineScore = baselineOnnx.TopScore,
-                BaselineCategory = baselineCategory,
-                SelectionReason = "baseline_override"
-            };
-        }
-
-        var highest = candidates.OrderByDescending(c => c.Onnx.TopScore).First();
-        return BuildResult(highest, baselineOnnx, baselineCategory, "highest_confidence");
-    }
-
-    private static TrimmingResult BuildResult(
-        (float[] Pixels, OnnxResult Onnx, string Category, int Scale) candidate,
-        OnnxResult baselineOnnx, string baselineCategory, string reason)
-    {
-        return new TrimmingResult
-        {
-            Method = "D-auto",
-            ScalePercent = candidate.Scale,
-            Pixels = candidate.Pixels,
-            OnnxClassIndex = candidate.Onnx.TopClassIndex,
-            OnnxScore = candidate.Onnx.TopScore,
-            Category = candidate.Category,
-            BaselineClassIndex = baselineOnnx.TopClassIndex,
-            BaselineScore = baselineOnnx.TopScore,
-            BaselineCategory = baselineCategory,
-            SelectionReason = reason
-        };
-    }
-
-    /// <summary>
-    /// 元画像全体を224×224にリサイズしてImageNet正規化する（ベースライン用）
+    /// 元画像全体を224×224にリサイズしてImageNet正規化する
     /// </summary>
     public float[] ResizeFullImage(Image<Rgba32> image)
     {
@@ -233,7 +242,6 @@ public class TrimmingEngine
 
     private static float[] CropAndNormalize(Image<Rgba32> image, int cx, int cy, int cropSize)
     {
-        // Clamp crop region to image bounds
         int halfCrop = cropSize / 2;
         int left = cx - halfCrop;
         int top = cy - halfCrop;
@@ -247,7 +255,6 @@ public class TrimmingEngine
             ctx.Resize(TargetSize, TargetSize, KnownResamplers.Lanczos3);
         });
 
-        // Convert to NCHW float array with ImageNet normalization
         float[] result = new float[3 * TargetSize * TargetSize];
         int plane = TargetSize * TargetSize;
 
@@ -257,9 +264,9 @@ public class TrimmingEngine
             {
                 var p = cropped[x, y];
                 int idx = y * TargetSize + x;
-                result[idx] = (p.R / 255f - 0.485f) / 0.229f;             // R
-                result[plane + idx] = (p.G / 255f - 0.456f) / 0.224f;     // G
-                result[2 * plane + idx] = (p.B / 255f - 0.406f) / 0.225f; // B
+                result[idx] = (p.R / 255f - 0.485f) / 0.229f;
+                result[plane + idx] = (p.G / 255f - 0.456f) / 0.224f;
+                result[2 * plane + idx] = (p.B / 255f - 0.406f) / 0.225f;
             }
         }
 

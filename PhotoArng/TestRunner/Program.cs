@@ -8,9 +8,9 @@ class Program
     {
         string? imagesPath = null;
         string? outputPath = null;
-        bool autoMode = args.Contains("--auto");
+        bool batchMode = args.Contains("--batch");
 
-        // Parse arguments: --images <path> --output <path> [--auto]
+        // Parse arguments: --images <path> --output <path> [--batch]
         for (int i = 0; i < args.Length - 1; i++)
         {
             if (args[i] == "--images") imagesPath = args[i + 1];
@@ -29,7 +29,7 @@ class Program
         var humanLabelPath = Path.Combine(solutionDir, "Data", "Labels", "HumanLabel.json");
 
         Console.WriteLine("=== PhotoArng コア検証 TestRunner ===");
-        Console.WriteLine($"モード: {(autoMode ? "AutoSelect" : "全パターン総当たり")}");
+        Console.WriteLine($"モード: {(batchMode ? "BatchExecutor（16パターン総当たり）" : "SmartCrop")}");
         Console.WriteLine($"画像フォルダ: {imagesPath}");
         Console.WriteLine($"出力フォルダ: {outputPath}");
         Console.WriteLine();
@@ -60,26 +60,7 @@ class Program
 
         using var engine = new ClassificationEngine(modelPath, categoryMapPath);
 
-        if (autoMode)
-        {
-            var autoExecutor = new AutoSelectExecutor(engine);
-            var results = autoExecutor.ExecuteAll(imagesPath);
-
-            if (results.Count == 0)
-            {
-                Console.WriteLine("処理結果が0件です。画像ファイルを確認してください。");
-                return 1;
-            }
-
-            var csvPath = Path.Combine(outputPath, $"autoselect_{timestamp}.csv");
-            autoExecutor.GenerateCsv(results, csvPath, humanLabelPath);
-            Console.WriteLine($"CSV出力: {csvPath}");
-
-            var summaryPath = Path.Combine(outputPath, $"autoselect_summary_{timestamp}.txt");
-            autoExecutor.GenerateSummary(results, summaryPath);
-            Console.WriteLine($"サマリ出力: {summaryPath}");
-        }
-        else
+        if (batchMode)
         {
             var executor = new BatchExecutor(engine);
             var results = executor.ExecuteAll(imagesPath);
@@ -98,6 +79,25 @@ class Program
 
             var summaryPath = Path.Combine(outputPath, $"summary_{timestamp}.txt");
             reportGen.GenerateSummary(results, summaryPath);
+            Console.WriteLine($"サマリ出力: {summaryPath}");
+        }
+        else
+        {
+            var smartExecutor = new SmartCropExecutor(engine);
+            var results = smartExecutor.ExecuteAll(imagesPath);
+
+            if (results.Count == 0)
+            {
+                Console.WriteLine("処理結果が0件です。画像ファイルを確認してください。");
+                return 1;
+            }
+
+            var csvPath = Path.Combine(outputPath, $"smart_{timestamp}.csv");
+            smartExecutor.GenerateCsv(results, csvPath, humanLabelPath);
+            Console.WriteLine($"CSV出力: {csvPath}");
+
+            var summaryPath = Path.Combine(outputPath, $"smart_summary_{timestamp}.txt");
+            smartExecutor.GenerateSummary(results, summaryPath);
             Console.WriteLine($"サマリ出力: {summaryPath}");
         }
 

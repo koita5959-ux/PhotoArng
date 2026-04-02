@@ -4,11 +4,11 @@ using CoreEngine.Classification;
 
 namespace TestRunner;
 
-public class AutoSelectExecutor
+public class SmartCropExecutor
 {
     private readonly ClassificationEngine _engine;
 
-    public AutoSelectExecutor(ClassificationEngine engine)
+    public SmartCropExecutor(ClassificationEngine engine)
     {
         _engine = engine;
     }
@@ -26,7 +26,7 @@ public class AutoSelectExecutor
             return new List<ClassificationResult>();
         }
 
-        Console.WriteLine($"画像数: {imageFiles.Length}枚 (AutoSelectモード)");
+        Console.WriteLine($"画像数: {imageFiles.Length}枚 (SmartCropモード)");
         Console.WriteLine();
 
         var results = new List<ClassificationResult>();
@@ -39,12 +39,12 @@ public class AutoSelectExecutor
             try
             {
                 var sw = System.Diagnostics.Stopwatch.StartNew();
-                var result = _engine.ClassifyAuto(file);
+                var result = _engine.ClassifySmart(file);
                 sw.Stop();
 
                 results.Add(result);
                 Console.WriteLine($"  [{i + 1}/{imageFiles.Length}] {fileName} → {result.PredictedCategory} ({result.Confidence:F3}) " +
-                    $"スケール:{result.ScalePercent}% 理由:{result.SelectionReason} " +
+                    $"方式:{result.TrimmingMethod} スケール:{result.ScalePercent}% 理由:{result.SelectionReason} " +
                     $"ベースライン:{result.BaselineCategory}({result.BaselineConfidence:F3}) {sw.ElapsedMilliseconds}ms");
             }
             catch (Exception ex)
@@ -58,11 +58,8 @@ public class AutoSelectExecutor
 
     public void GenerateCsv(List<ClassificationResult> results, string outputPath, string? humanLabelPath)
     {
-        var humanLabels = LoadHumanLabels(humanLabelPath);
-
         var sb = new StringBuilder();
 
-        // Header (指示書のフォーマットに準拠)
         sb.AppendLine(string.Join(",",
             "ファイル名", "エンジン判定", "信頼度", "トリミング方式", "スケール",
             "ONNXクラスIndex", "ONNXクラス名",
@@ -106,16 +103,16 @@ public class AutoSelectExecutor
         var sb = new StringBuilder();
         var now = DateTime.Now;
 
-        sb.AppendLine("=== PhotoArng AutoSelect結果サマリ ===");
+        sb.AppendLine("=== PhotoArng SmartCrop結果サマリ ===");
         sb.AppendLine($"実行日時: {now:yyyy-MM-dd HH:mm:ss}");
         sb.AppendLine($"画像数: {results.Count}枚");
         sb.AppendLine();
 
-        // スケール分布
-        sb.AppendLine("--- スケール分布 ---");
-        var scaleGroups = results.GroupBy(r => r.ScalePercent).OrderBy(g => g.Key);
-        foreach (var g in scaleGroups)
-            sb.AppendLine($"  スケール {g.Key}%: {g.Count()}枚");
+        // 方式分布
+        sb.AppendLine("--- 方式分布 ---");
+        var methodGroups = results.GroupBy(r => r.TrimmingMethod).OrderByDescending(g => g.Count());
+        foreach (var g in methodGroups)
+            sb.AppendLine($"  {g.Key}: {g.Count()}枚");
         sb.AppendLine();
 
         // 選定理由分布
@@ -142,7 +139,21 @@ public class AutoSelectExecutor
         else
         {
             foreach (var r in diffResults)
-                sb.AppendLine($"  {r.FileName}: ベースライン={r.BaselineCategory}({r.BaselineConfidence:F3}) → 最終={r.PredictedCategory}({r.Confidence:F3}) スケール={r.ScalePercent}% 理由={r.SelectionReason}");
+                sb.AppendLine($"  {r.FileName}: ベースライン={r.BaselineCategory}({r.BaselineConfidence:F3}) → 最終={r.PredictedCategory}({r.Confidence:F3}) 方式={r.TrimmingMethod} 理由={r.SelectionReason}");
+        }
+        sb.AppendLine();
+
+        // 寄り判定に進んだ写真（ベースライン信頼度 < 0.5）
+        sb.AppendLine("--- ベースライン信頼度0.5未満（寄り判定実行）---");
+        var zoomCandidates = results.Where(r => r.BaselineConfidence < 0.5f).ToList();
+        if (zoomCandidates.Count == 0)
+        {
+            sb.AppendLine("  なし");
+        }
+        else
+        {
+            foreach (var r in zoomCandidates)
+                sb.AppendLine($"  {r.FileName}: ベースライン={r.BaselineCategory}({r.BaselineConfidence:F3}) → 最終={r.PredictedCategory}({r.Confidence:F3}) 方式={r.TrimmingMethod} 理由={r.SelectionReason}");
         }
         sb.AppendLine();
 
@@ -154,28 +165,6 @@ public class AutoSelectExecutor
         }
 
         File.WriteAllText(outputPath, sb.ToString(), Encoding.UTF8);
-    }
-
-    private static Dictionary<string, string> LoadHumanLabels(string? path)
-    {
-        var labels = new Dictionary<string, string>();
-        if (path == null || !File.Exists(path)) return labels;
-
-        try
-        {
-            var json = File.ReadAllText(path);
-            using var doc = JsonDocument.Parse(json);
-            foreach (var item in doc.RootElement.GetProperty("labels").EnumerateArray())
-            {
-                var fn = item.GetProperty("fileName").GetString() ?? "";
-                var cat = item.GetProperty("mappedCategory").GetString() ?? "";
-                if (!string.IsNullOrEmpty(fn))
-                    labels[fn] = cat;
-            }
-        }
-        catch { }
-
-        return labels;
     }
 
     private static bool IsImageFile(string path)
