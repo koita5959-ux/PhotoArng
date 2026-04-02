@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\CoreEngine\CoreEngine.csproj" />
+  </ItemGroup>
+
+  <ItemGroup Condition="Exists('..\Data\Models\mobilenetv2-7.onnx')">
+    <None Include="..\Data\Models\mobilenetv2-7.onnx" CopyToOutputDirectory="PreserveNewest" Link="Models\mobilenetv2-7.onnx" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="..\Data\Config\*.json" CopyToOutputDirectory="PreserveNewest" Link="Config\%(Filename)%(Extension)" />
+    <None Include="..\Data\Labels\*.json" CopyToOutputDirectory="PreserveNewest" Link="Labels\%(Filename)%(Extension)" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,10 @@
+{
+  "name": "default",
+  "weights": {
+    "onnx": 1.0,
+    "color": 0.0,
+    "face": 0.0,
+    "edge": 0.0,
+    "learning": 0.0
+  }
+}

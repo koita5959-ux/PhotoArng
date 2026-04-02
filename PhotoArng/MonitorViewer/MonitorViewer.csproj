@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\CoreEngine\CoreEngine.csproj" />
+  </ItemGroup>
+
+  <ItemGroup Condition="Exists('..\Data\Models\mobilenetv2-7.onnx')">
+    <None Include="..\Data\Models\mobilenetv2-7.onnx" CopyToOutputDirectory="PreserveNewest" Link="Models\mobilenetv2-7.onnx" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="..\Data\Config\*.json" CopyToOutputDirectory="PreserveNewest" Link="Config\%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="ClosedXML" Version="0.105.0" />
+  </ItemGroup>
+
+</Project>

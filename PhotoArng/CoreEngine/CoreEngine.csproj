@@ -1,0 +1,24 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- 暫定: 1.24.4はクリーンWindows10(22H2 Build19045)で0x8007045A(DLL初期化失敗)。原因未確定のため1.16.3に固定。VMのWindowsUpdate適用後に1.24.4での再検証を予定 -->
+    <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.16.3" />
+    <PackageReference Include="SixLabors.ImageSharp" Version="3.*" />
+  </ItemGroup>
+
+  <ItemGroup Condition="Exists('..\Data\Models\mobilenetv2-7.onnx')">
+    <None Include="..\Data\Models\mobilenetv2-7.onnx" CopyToOutputDirectory="PreserveNewest" Link="Models\mobilenetv2-7.onnx" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="..\Data\Config\*.json" CopyToOutputDirectory="PreserveNewest" Link="Config\%(Filename)%(Extension)" />
+    <None Include="..\Data\Labels\*.json" CopyToOutputDirectory="PreserveNewest" Link="Labels\%(Filename)%(Extension)" />
+  </ItemGroup>
+
+</Project>
